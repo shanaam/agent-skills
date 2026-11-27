@@ -1,6 +1,6 @@
 ---
 name: plan-execution
-description: 'Executes an existing implementation plan in Claude Code: the session startup routine, model and effort choice per phase, when to fan out subagents or worktrees, test-integrity and evidence rules, checking tasks off with deviations, the verification phase, and the hand-off. Use whenever the user asks to execute, continue, resume, or pick up an implementation plan or one of its phases ("run the plan", "do phase 3", "continue where the last session left off", "the plan at the repo root"), whenever a session opens with a `*_implementation_plan.md` to act on, and when the user asks which model, effort, or how many agents a phase should use. Pairs with the architecture-codesign skill, which writes the plan; this skill reads it. Not for designing the plan, and not for one-off tasks that have no plan.'
+description: 'Executes an existing implementation plan in Claude Code: the session startup routine, running a stretch of phases as an orchestrator that launches one fresh subagent per phase on the model and effort that phase needs, model and effort choice per phase, when to fan out subagents or worktrees, test-integrity and evidence rules, checking tasks off with deviations, the verification phase, and the hand-off. Use whenever the user asks to execute, continue, resume, or pick up an implementation plan or one of its phases ("run the plan", "do phase 3", "go as far as you can", "continue where the last session left off", "the plan at the repo root"), whenever a session opens with a `*_implementation_plan.md` to act on, and when the user asks which model, effort, or how many agents a phase should use. Pairs with the architecture-codesign skill, which writes the plan; this skill reads it. Not for designing the plan, and not for one-off tasks that have no plan.'
 ---
 
 # Plan execution
@@ -26,26 +26,85 @@ Do these before touching code, in this order, because each one has caught a sess
 3. Run the repo's setup or smoke recipe, then the suites the plan's Phase 0 baseline names (the fast lane when the full run is slow), and note the counts; a regression later is only recognisable against this.
    When the plan touches an app with a `verify-<app>` skill, run its self-check too and note what it warns about, so a feature stale before this session is not mistaken for this session's doing.
 4. Claim the task: mark it in progress in the plan before starting, which is also how parallel sessions avoid colliding on a parallel-safe task.
-5. Say in one line what the next task is and which model and effort fit it (table below), so the user can switch the session model before the work starts.
+5. Say in one line what the next task is, which model and effort fit it (table below), and which way it will run (next section): in the session, where the user switches the model before the work starts, or in a subagent this session launches on that model itself.
+
+## Two ways to run a phase
+
+A phase runs either in the session or in a subagent the session launches for it.
+Both leave the same record in the plan; they differ in who holds the context and who sets the model.
+
+- **In the session.**
+  The session does the work itself, on the model the user set with `/model`.
+  It fits one phase with the author present: a phase they want to watch or steer, a debugging thread, a design question that is still moving.
+  The session cannot change its own model or shed its own context, so every boundary needs the author (Context hygiene below).
+- **Orchestrated.**
+  The session keeps the plan, the decisions, and the checks, and launches one fresh subagent per phase on the model and effort that phase names.
+  It fits a stretch of two or more phases, any run the author will not attend at every boundary ("go as far as you can"), and neighbouring phases that name different models.
+
+Orchestrate when asked for more than one phase or left to run; otherwise work in the session, and say which in the startup line.
+The gain is sequential, not parallel: every request re-reads the whole context, so a long session pays for each earlier phase's tool output on every later request, and a phase in a fresh context pays only for its own.
+It is not free: each executor reads the plan and its files cold, and the orchestrator sees a report instead of the work, so a phase that takes a handful of tool calls stays in the session.
+
+### Orchestrating a stretch
+
+One phase at a time, in the main working tree:
+
+1. Do the session startup once.
+   For each phase, claim it in the plan and settle its model and effort: the phase's own line when the plan carries one (re-mapped through the table below when the plan is older than the table), otherwise the table.
+2. Launch the executor with the Agent tool as a fresh general-purpose subagent, with `model` and `effort` both passed.
+   Never a fork: a fork inherits the context this mode exists to shed and always runs on the session's model.
+   A call without `effort` inherits the session's level, and the tables below are the instruction that lets the orchestrator set it.
+3. Keep the brief short and outcome-shaped, because the plan carries the rest: the plan's path and the phase, "invoke the plan-execution skill and run this phase as its executor", the state of the tree as the last phase left it, the report shape, and any standing rule that so far lives only in this conversation.
+   A fresh subagent starts with the rules files, the list of skills, and a git status snapshot, and with nothing of the conversation or of a skill this session invoked; a rule that must hold across phases goes into the plan's conventions block once, not into every brief.
+4. Ask for a bounded report: each task done or not with its evidence path, the commands run with their counts, the files changed, deviations, what was queued for the author, and what is not verified.
+5. Accept the phase from the disk, not from the report, which states its mistakes as confidently as its results: read the phase's records in the plan, compare `git status` with the files the report names, rerun the phase's gate (its unattended run condition, or the suites it names), and compare the counts with the baseline.
+   When the diff itself needs reading (the gate fails, the report and the tree disagree, or the phase touched a design decision), send a reviewer subagent that did not write the code, on the writer's model or above, rather than reading the diff into the orchestrating context.
+6. On a shortfall, continue the same executor with SendMessage, which keeps its context.
+   After two corrections that did not land, stop correcting: start a fresh executor with a sharper brief or a stronger model, or report to the author.
+   When the executor found the plan wrong, fix the plan first and rerun.
+7. With the hand-off checked against the tree, go on to the next phase without asking.
+   Stop only for what pauses any session (Execution rules: a destructive action, a scope change, input only the user has) or a re-plan checkpoint that failed.
+
+The orchestrator never delegates the choice of model and effort, the acceptance of a phase, a re-plan or any other change to Design decisions, or the end-of-session report.
+While an executor works, nothing else writes to the tree: no second executor, and no edits by the orchestrator.
+
+Mechanics, as of November 2026:
+
+- A worktree is a fresh checkout of a commit (the remote default branch unless `worktree.baseRef` is `head`), so uncommitted phases and a gitignored plan file are absent from it.
+  Where only the author commits, phases stack uncommitted, so executors share the main tree, one after another.
+- A subagent cannot ask the user a question, so the executor queues every ask under Awaiting the author and names it in its report.
+  Its permission prompts surface in the main session, so allow the phase's recurring commands before an unattended stretch.
+- Subagents nest (three layers by default), so an executor runs its phase's own reviews, such as the `simplify` skill's agents or an explore errand.
+
+### When this session is the executor
+
+A session launched as a phase's executor follows this skill for that one phase, with these differences:
+
+- From the startup routine it reads the plan and compares the tree with the brief, and runs only the suites its phase names; the orchestrator holds the baseline.
+- It does the phase itself and delegates only errands (a review, an inventory), never the phase.
+- It cannot ask the user, so every ask goes under Awaiting the author, and the three derailment signs end the run with a report, not a workaround.
+- It ends as Ending the session says (records, the hand-off for the state it leaves, no commits), then returns the report in the shape the brief asked for and nothing else.
 
 ## Model and effort
 
-The agent cannot change the session's model; it recommends and the user switches with `/model`.
-The agent does choose models for subagents through the Agent tool's `model` parameter.
+A session cannot change its own model; it recommends and the user switches with `/model`.
+An orchestrator sets the model and effort of each phase itself, through the Agent tool's `model` and `effort` parameters, and the table is the same for both.
 Judge cost per completed task, not per request: a cheaper model that needs a retry and a review round is the expensive one.
 
-| Work in the phase | Session model | Effort | Why |
+| Work in the phase | Model | Effort | Why |
 |---|---|---|---|
-| ADR-gate findings, the riskiest-assumption spike, a re-plan checkpoint, anything that touches a design decision | Fable | `xhigh`, `max` when correctness outranks cost | Judgement work; mistakes here cascade into every later phase |
-| Concurrency, real-time or device-facing code, clock and alignment logic, a failing phase being debugged | Fable | `xhigh` | The hardest reasoning per line; Fable's long turns are the point here |
+| Orchestrating a stretch of phases | Fable | `high` | Few turns on a small context, and its calls (accept a phase, re-plan, queue for the author) are the ones that cascade |
+| ADR-gate findings, the riskiest-assumption spike, a re-plan checkpoint, anything that touches a design decision | Fable | `high`, `xhigh` when correctness outranks cost | Judgement work; mistakes here cascade into every later phase |
+| Concurrency, real-time or device-facing code, clock and alignment logic, a failing phase being debugged | Fable | `high`, `xhigh` for a long, hard debugging run | The hardest reasoning per line; Fable's long turns are the point here |
 | Feature code with a clear spec and tests in place | Opus | `xhigh` | The default executor; Opus defaults to `medium` effort, so set it explicitly |
-| Scaffolding, mechanical migrations, renames, docs, test cleanup, config | Opus, `/fast` for long mechanical runs | `high` | Volume over depth; fast mode is Opus with faster output at a higher per-token price that still sits under Fable |
+| Scaffolding, mechanical migrations, renames, docs, test cleanup, config | Opus, `/fast` for long mechanical runs | `high` | Volume over depth; fast mode is faster output at a higher per-token price, so it buys speed and not savings |
 | The convergence audit and the fresh-eyes verifier | At least the writer's model | `xhigh` | A verifier weaker than the writer misses what the writer missed |
 
-Subagents, through the Agent tool:
+Subagents, through the Agent tool, each with `model` and `effort` passed:
 
 | Errand | Model | Effort |
 |---|---|---|
+| A phase's executor | The phase's row above | The phase's row above |
 | Research fan-out with a narrow brief and a required output shape | Sonnet | `high` |
 | Codebase mapping that writes findings to a file (read-only explore) | Sonnet | `medium` |
 | File inventories, log triage, bulk classification | Haiku | `low` |
@@ -55,7 +114,8 @@ Model-specific facts worth knowing while executing:
 
 - Fable's single turns on hard tasks can run minutes; that is normal, not a hang, and instructions written for earlier models are often too prescriptive for it, so keep prompts to subagents short and outcome-shaped.
 - On Fable, a fresh-context verifier beats self-critique; on Opus, do not spawn subagents to double-check your own work, because it verifies as it goes and over-verifies when told to.
-- Effort is set with `/effort <level>`; `xhigh` is the recommended setting for most coding work, `max` for hard debugging or architecture decisions, `low` for a subagent errand.
+- Effort is set with `/effort <level>`, and a level's name does not mean the same amount of thinking on every model: on Opus `xhigh` is the setting for most coding work, on Fable most of the gain arrives by `high`, and `low` suits a subagent errand.
+- On Fable, `xhigh` spends many more tokens for a small gain, so raise to it only for the hardest long-running work, and keep `max` for the rare task where time and tokens do not matter; at both levels Fable already reviews its own work with subagents.
 
 Revise this section after a model release; it encodes assumptions about model limits that go stale within a generation.
 
@@ -74,12 +134,13 @@ Fan out when:
 Keep it sequential when:
 
 - Tasks share files or depend on each other's results.
-- The work needs the design context that only the main thread holds.
+- The work needs design context that only the main thread holds; write it into the plan first, and then it can be handed off.
 - The user cannot review the output faster than it arrives; keep one landing lane and let the human land one significant change at a time.
 
-Mechanics, as of October 2026:
+Mechanics, as of November 2026:
 
-- A subagent that edits code gets its own worktree (`isolation: worktree` on the Agent tool) and returns one hand-off, not a running commentary.
+- A subagent that edits code beside other work gets its own worktree (`isolation: worktree` on the Agent tool) when its base is committed, and returns one hand-off, not a running commentary; over uncommitted phases it works in the main tree, alone (Orchestrating a stretch).
+- A fork inherits the whole conversation on the session's model and shares its prompt cache, which suits a side errand that needs this context, not a phase.
 - Parallel sessions use `claude --worktree <name>`; coordination state lives in the plan file (claimed tasks, in-progress markers), not in commits that trigger CI.
 - `/batch` fans one instruction out across many worktree subagents for a large set of similar changes.
 - The Workflow tool runs only when the user opts in (the `ultracode` keyword or an explicit ask), and earns its coordination cost on audits, cross-checked reviews, or a plan drafted from several angles, not on ordinary coding.
@@ -114,7 +175,7 @@ Mechanics, as of October 2026:
 - A decision that changed mid-implementation is updated in Design decisions, not left to drift; the deviation is also listed in the hand-off.
 - The riskiest-assumption spike in Phase 0 is a re-plan checkpoint: if it fails, amend the plan before the phase that depended on it, and say what changed.
 - A phase the author chose to skip is marked as such with the date, never deleted; a later session may pick it up.
-- A phase checked off is also a context boundary: together with the model and effort for the next phase, say whether it should start after a compaction or in a fresh session, under Context hygiene below.
+- A phase checked off is also a context boundary: an orchestrator launches the next phase on its model, and a session working in place says, together with the model and effort for the next phase, whether it should start after a compaction or in a fresh session, under Context hygiene below.
 - The plan is the review surface: when it is wrong, fix the plan and rerun rather than patching the code around it.
 
 ## ADRs
@@ -157,6 +218,7 @@ How to execute it, tool by app type, is in [../architecture-codesign/references/
 
 Most execution is interactive; when a phase runs without a human watching, bound it:
 
+- An orchestrated stretch is the usual unattended shape: each phase's unattended run condition is the gate the orchestrator reruns before it accepts the phase.
 - Turn the phase's "unattended run condition" into a `/goal`: one measurable end state, the check that shows it, and the constraints that matter (for example "no other test file is modified"), with a turn cap.
   The goal's evaluator reads the transcript, not the disk, so pair it with the verify recipe as the real gate.
 - A Stop hook that runs the verify recipe is the deterministic version; use it for anything that must be true on disk.
@@ -168,7 +230,10 @@ Most execution is interactive; when a phase runs without a human watching, bound
 The plan and the tree are the state; the conversation holds only what has not been written down yet.
 A phase boundary where the plan is truthful is therefore the point where context can be shed, and a long plan is executed as a chain of such boundaries rather than as one ever-growing session.
 
-- The agent cannot compact the session itself (as of October 2026 `/compact` is typed by the user, and auto-compaction fires wherever the context limit falls), so the agent prepares the boundary and asks.
+- An orchestrated stretch needs no compaction between phases: each executor's context ends with its phase, and the orchestrator holds only the reports, so keep them bounded and keep diffs and logs out of the orchestrating context.
+  The rest of this section is for a session doing the work itself.
+- The agent cannot compact the session itself (as of November 2026 `/compact` is typed by the user, and auto-compaction fires wherever the context limit falls), so the agent prepares the boundary and asks.
+- A `/model` switch re-reads the whole context uncached on the new model, so ask for it right after a compaction or at the start of a fresh session, never deep into a long one.
 - Compact between phases when the phase just closed with its checks green and its record written, the next phase needs nothing that only the conversation holds, and the context is heavy with tool output (a verification drive, a long debugging thread, several phases of test logs).
   The test is whether the next phase would have to re-derive anything from the conversation that the plan does not carry; when the answer is nothing, the minutiae of the closed phase are safe to lose.
 - Do not compact mid-phase, mid-debugging, between a review finding and its fix, with a subagent result not yet folded into the plan, or while a design nuance from the chat is not yet in Design decisions; write it down first, then compact.
@@ -199,7 +264,10 @@ Leave the tree runnable and the plan truthful:
 - Checking a task off without its one-line record, or without running the tests that cover it.
 - A green suite reached by editing a test, skipping one, or special-casing an input.
 - Tests or helpers added for cases the task did not ask for.
-- Fanning out subagents for sequential, same-file, or design-dependent work.
+- Running subagents in parallel on same-file or dependent work, or handing off work whose design context is still only in the conversation.
+- Several phases run back to back in one session because the author was away, on whatever model the session happened to hold; that stretch is the orchestrator's.
+- A phase accepted on its executor's report alone, or its whole diff read into the orchestrating context.
+- An executor launched as a fork, without `effort`, beside another executor in the same tree, or in a worktree that lacks the uncommitted phases it builds on.
 - Verifying your own work with a subagent on Opus, or skipping the fresh-eyes verifier on Fable.
 - A phase checked off without the simplicity and maintainability check, so the reviewer meets the scaffolding the writer forgot to remove.
 - A shim, flag, or second path built so a phase passes its checks alone, left for the docs phase or the next plan to remove.
@@ -223,5 +291,5 @@ All live in the architecture-codesign skill, which writes the plans this skill e
 
 ## Maintaining this skill
 
-The model and effort table and the parallelism mechanics are the parts that go stale first.
-Revisit both after a model release and every few months against the current Claude Code docs, remove what the model now does unprompted, and keep the table as the single place model choice is written down.
+The model and effort table and the two mechanics lists (orchestration and parallelism) are the parts that go stale first.
+Revisit them after a model release and every few months against the current Claude Code docs, remove what the model now does unprompted, and keep the table as the single place model choice is written down.

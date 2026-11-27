@@ -32,7 +32,8 @@ The agent's environment says which platform it runs on; this section applies on 
 
 ## Planning
 
-- Never estimate time costs for implementing plans and features.
+- Never put time estimates in implementation plans, design docs, or replies about building a feature.
+  The one exception is the `est` field of a ClickUp task written under the clickup-task-contract skill, which the author approves row by row.
 
 ## Compact Instructions
 

@@ -189,7 +189,8 @@ What the structure guarantees, and why each part is there:
    A phase may land code nothing calls yet, which the next phase wires, but never a bridge a later phase deletes; a phase that reaches green only with one is the wrong cut, so merge it with its neighbour or move the boundary.
    Where a bridge is unavoidable (a migration that must serve both shapes for one phase), the phase's Scaffolding line names it and the later task that removes it, so the whole-plan simplicity pass in the docs phase can check that it is gone.
    Fewer, fuller phases also keep the plan short, as long as each stays one reviewable change; every boundary costs a review, a checks run, and a hand-off.
-   Each phase starts with the files it touches, the existing modules it must reuse, and a "done when" line stated as what a maintainer would accept, not as green tests; each task is stated as an observable result.
+   Each phase starts with its model and effort, the files it touches, the existing modules it must reuse, and a "done when" line stated as what a maintainer would accept, not as green tests; each task is stated as an observable result.
+   The model and effort come from the `plan-execution` skill's table, with the kind of work in brackets, so an orchestrating session can launch the phase as written and a later model generation can re-map it.
    When a task is checked, one line under it records what landed and any deliberate deviation with its reason, so the plan stays a truthful record.
 7. **A TDD cross-reference where it fits.** For a phase with non-trivial new behaviour, a concrete spec, and a test framework in place, add the italic note pointing at the `tdd` skill, and state the expected behaviour in the plan independently of any implementation, because tests derived from the implementation inherit its bugs.
    Tests-first earns its cost only where the behaviour has a clear contract; mandated everywhere, agents fake the red step and write tautological tests at several times the token cost, so elsewhere the sensors are lint, types, and the assertion check in test cleanup.
@@ -228,9 +229,9 @@ When the user picks one, write it where it belongs in the repository, following 
 ## Phase 6: Execution, in a later session
 
 Execution is its own skill, `plan-execution`, in the sibling directory of this one.
-It carries the session startup routine, the model and effort choice per phase, when to fan out subagents or worktrees, the test-integrity and evidence rules, checking off with deviations, and the hand-off, and it reads this skill's reference files.
+It carries the session startup routine, running a stretch of phases as an orchestrator with one fresh subagent per phase, the model and effort choice per phase, when to fan out subagents or worktrees, the test-integrity and evidence rules, checking off with deviations, and the hand-off, and it reads this skill's reference files.
 The codesign session's job is to leave a plan that skill can execute cold: the conventions block, the repository facts, the done-when lines, the evidence contract, and the unattended run conditions are what it relies on.
-The executing session also sheds context at phase boundaries, by a compaction or a fresh session under that skill's Context hygiene, so the record a phase leaves in the plan has to carry what the next phase needs, and nothing the next phase depends on may live only in the conversation.
+Each phase starts from a context that never saw the last one, whether a subagent launched for it, a fresh session, or a compaction under that skill's Context hygiene, so the record a phase leaves in the plan has to carry what the next phase needs, and nothing the next phase depends on may live only in the conversation.
 When a session opens with a plan to act on, invoke `plan-execution` rather than this skill.
 
 ## Phase 7: Verification and the human test

@@ -114,6 +114,7 @@ Highlighted nodes are added or changed by this plan.
 
 ## Phase 1: <name>
 
+Model and effort: <model> at <effort> (<the kind of work that makes it so, by the plan-execution skill's table>).
 Files: <the files this phase creates or edits>.
 Reuses: <the existing modules, helpers, and fixtures this phase builds on instead of duplicating>.
 Verifier: <the feature files and sub-feature ids this phase adds or changes in `.claude/skills/verify-<app>/features/`, or "none">.
