@@ -17,11 +17,11 @@ each skill lives in `skills/<name>/SKILL.md`. the repo is also a plugin marketpl
    mac: `rm ~/.claude/skills`
    Windows: `cmd /c rmdir "%USERPROFILE%\.claude\skills"` (not `Remove-Item -Recurse`, which can delete the repo's files)
 
-3. turn on the pre-commit hook (once per clone). It blocks commits with a skill that claude.ai's marketplace sync would reject, which `claude plugin validate` doesn't catch: invalid frontmatter YAML, a name that doesn't match its folder or contains "claude"/"anthropic", or a description over 1,024 characters or containing `<` / `>`. It also blocks changes to `skills/` unless `version` in `.claude-plugin/plugin.json` is higher than in the last push (one bump per push; `git commit --amend` is fine). Needs ruby (macOS has it built in); without ruby the hook warns and skips the checks.
+3. turn on the pre-commit hook (once per clone). It blocks commits with a skill that claude.ai's marketplace sync would reject, which `claude plugin validate` doesn't catch: invalid frontmatter YAML, a name that doesn't match its folder or contains "claude"/"anthropic", or a description over 1,024 characters or containing `<` / `>`. It also blocks changes to `skills/` unless `version` in `.claude-plugin/plugin.json` is higher than in the last push (one bump per push; `git commit --amend` is fine). Needs Python 3.8 or later. The skill check also needs PyYAML (`pip install pyyaml`); without it the hook fetches PyYAML through [uv](https://docs.astral.sh/uv/) if uv is installed, and otherwise warns and skips that check. Without Python the hook warns and skips both checks.
 
    git config core.hooksPath .githooks
 
-   To check without committing: `ruby .githooks/check-skills.rb`
+   To check without committing: `python3 .githooks/check-skills.py`
 
 # Templates
 [templates/](templates/) holds starter files to copy into the root of any new project.
